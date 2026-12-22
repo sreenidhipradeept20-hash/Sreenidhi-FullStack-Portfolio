@@ -1,19 +1,25 @@
-import { Github, Globe, Linkedin, Mail, Phone } from 'lucide-react';
+import { Github, Globe, Linkedin, Mail, Phone, type LucideIcon } from 'lucide-react';
 import { formatPhoneHref } from '../lib/format';
 import type { Profile } from '../lib/types';
+
+interface SocialLink {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  external: boolean;
+}
 
 /**
  * Renders only the contact/social links that actually exist on the profile —
  * never placeholder URLs. Returns null when the profile has none configured.
  */
 export function SocialLinks({ profile, className }: { profile: Profile; className?: string }) {
-  const links = [
-    profile.githubUrl && { href: profile.githubUrl, label: 'GitHub', icon: Github, external: true },
-    profile.linkedinUrl && { href: profile.linkedinUrl, label: 'LinkedIn', icon: Linkedin, external: true },
-    profile.websiteUrl && { href: profile.websiteUrl, label: 'Website', icon: Globe, external: true },
-    profile.email && { href: `mailto:${profile.email}`, label: 'Email', icon: Mail, external: false },
-    profile.phone && { href: formatPhoneHref(profile.phone), label: 'Phone', icon: Phone, external: false },
-  ].filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const links: SocialLink[] = [];
+  if (profile.githubUrl) links.push({ href: profile.githubUrl, label: 'GitHub', icon: Github, external: true });
+  if (profile.linkedinUrl) links.push({ href: profile.linkedinUrl, label: 'LinkedIn', icon: Linkedin, external: true });
+  if (profile.websiteUrl) links.push({ href: profile.websiteUrl, label: 'Website', icon: Globe, external: true });
+  if (profile.email) links.push({ href: `mailto:${profile.email}`, label: 'Email', icon: Mail, external: false });
+  if (profile.phone) links.push({ href: formatPhoneHref(profile.phone), label: 'Phone', icon: Phone, external: false });
 
   if (links.length === 0) return null;
 
