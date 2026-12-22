@@ -55,17 +55,21 @@ cp .env.example .env       # then fill in your Supabase values (see below)
 2. In the Supabase dashboard go to **Project Settings → API** (or **Connect**) and copy:
    - **Project URL** → `SUPABASE_URL`
    - **anon public key** → `SUPABASE_ANON_KEY`
-   - **service_role key** → `SUPABASE_SERVICE_ROLE_KEY` (server-side only — never put it in client code or commit it)
-3. Run the schema: open **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**.
+   - the **session pooler** PostgreSQL connection string (port 5432) → `DATABASE_URL`
+   - the project **database CA certificate** (PEM) → `SUPABASE_DB_CA_CERT` (used for strict TLS)
+   The server talks to PostgreSQL with `pg` over `DATABASE_URL`; no `service_role` key is needed.
+3. The schema is applied automatically on server startup: when the portfolio tables are missing, the server runs [`supabase/schema.sql`](supabase/schema.sql) once. You can also run it manually in **SQL Editor → New query**.
    It is idempotent (safe to re-run) and creates:
-   - tables `profiles`, `projects`, `skills`, `education`, `certifications`, `contact_messages`, `admin_users`, `admin_sessions`
+   - tables `profiles`, `projects`, `skills`, `education`, `certifications`, `contact_messages`, `admin_users`
    - Row Level Security policies: public read for portfolio content, public insert for contact messages,
-     admin-only access for all writes, messages and admin sessions (admins are verified server-side via Supabase Auth)
+     admin-only access for all writes and messages (admins are verified server-side via Supabase Auth)
    - seed rows matching the portfolio brief (SREENIDHI PRADEEP T., Integrated MSc Data Science, the three projects, interests)
+   - an `admin_users` allow-list row for `sreenidhipradeept20@gmail.com`
 4. Create your admin user: in **Authentication → Users → Add user**, create an email + password user
-   (enable **Auto Confirm User**). Then grant it admin access by either:
-   - adding the email to `ADMIN_EMAILS` in your environment (comma-separated), or
-   - inserting the user's id/email into `public.admin_users` (see the comment at the bottom of `schema.sql`).
+   (enable **Auto Confirm User**). The seeded allow-list grants admin access to
+   `sreenidhipradeept20@gmail.com`; to use a different email, either
+   - add it to `ADMIN_EMAILS` in your environment (comma-separated), or
+   - insert it into `public.admin_users` from the SQL editor.
 
 ### Environment variables
 
@@ -73,12 +77,13 @@ cp .env.example .env       # then fill in your Supabase values (see below)
 | --- | --- | --- |
 | `SUPABASE_URL` | yes | Supabase project HTTPS URL |
 | `SUPABASE_ANON_KEY` | yes | Supabase anon key (Auth sign-in + token verification) |
-| `SUPABASE_SERVICE_ROLE_KEY` | yes | Server-side database access (never exposed to browser) |
-| `ADMIN_EMAILS` | recommended | Comma-separated admin emails (alternative to `admin_users` table) |
+| `DATABASE_URL` | yes | Pooled PostgreSQL connection string for Supabase (server-side database access) |
+| `SUPABASE_DB_CA_CERT` | recommended | Supabase database CA certificate PEM for strict TLS |
+| `ADMIN_EMAILS` | no | Comma-separated admin emails (alternative to `admin_users` table) |
 | `PORT` | no | Server port (default `3000`, set automatically on AppJet) |
 
-On AppJet, set these in **Settings → Supabase** (connect project) and/or **Settings → Environment variables**.
-Never commit real values; `.env` is git-ignored.
+On AppJet, connecting the project in **Settings → Supabase** configures `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
+`DATABASE_URL` and `SUPABASE_DB_CA_CERT` automatically. Never commit real values; `.env` is git-ignored.
 
 ## 3. Run
 
