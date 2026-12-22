@@ -36,7 +36,7 @@ function buildPoolConfig(): pg.PoolConfig | null {
   parsed.searchParams.delete('ssl');
 
   const ca = normalizePem(process.env.SUPABASE_DB_CA_CERT ?? '');
-  const ssl: pg.ConnectionOptions = ca
+  const ssl: pg.PoolConfig['ssl'] = ca
     ? { ca, rejectUnauthorized: true }
     : { rejectUnauthorized: false };
 
