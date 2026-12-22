@@ -93,10 +93,13 @@ export async function ensureSchema(): Promise<SchemaOutcome> {
   if (!isDbConfigured()) return 'not-configured';
 
   try {
-    const existing = await dbQuery<{ name: string | null }>(
-      `select ${REQUIRED_TABLES.map((t) => `to_regclass('public.${t}')`).join(', ')}`,
+    // Each column must be aliased to its table name: unaliased to_regclass()
+    // columns all come back as "to_regclass", so the readiness check could
+    // never match and the schema would be re-applied on every boot.
+    const existing = await dbQuery<Record<string, string | null>>(
+      `select ${REQUIRED_TABLES.map((t) => `to_regclass('public.${t}') as ${t}`).join(', ')}`,
     );
-    const row = existing.rows[0] as Record<string, string | null> | undefined;
+    const row = existing.rows[0];
     const allPresent = REQUIRED_TABLES.every((t) => Boolean(row?.[t]));
     if (allPresent) return 'ready';
 
