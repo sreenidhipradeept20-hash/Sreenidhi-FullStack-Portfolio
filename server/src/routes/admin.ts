@@ -17,6 +17,12 @@ import type { MessageStatus } from '../types';
 
 export const adminRouter = Router();
 
+// Express 5 types route params as string | string[]; our routes use a single :id segment.
+function idParam(req: Request): string {
+  const value = req.params.id;
+  return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+}
+
 // Every admin route requires a valid Supabase session for an allow-listed admin.
 adminRouter.use(async (req: Request, _res: Response, next: NextFunction) => {
   try {
@@ -50,7 +56,7 @@ adminRouter.patch(
     if (status !== 'new' && status !== 'read' && status !== 'archived') {
       throw new ApiError(400, 'VALIDATION_ERROR', 'Status must be new, read or archived.');
     }
-    const message = await updateMessageStatus(req.params.id, status as MessageStatus);
+    const message = await updateMessageStatus(idParam(req), status as MessageStatus);
     res.json({ item: message });
   }),
 );
@@ -58,8 +64,9 @@ adminRouter.patch(
 adminRouter.delete(
   '/messages/:id',
   asyncHandler(async (req, res) => {
-    await deleteMessage(req.params.id);
-    res.json({ deleted: true, id: req.params.id });
+    const id = idParam(req);
+    await deleteMessage(id);
+    res.json({ deleted: true, id });
   }),
 );
 
@@ -84,7 +91,7 @@ for (const key of RESOURCE_KEYS) {
   adminRouter.put(
     `/${key}/:id`,
     asyncHandler(async (req, res) => {
-      const item = await updateResource(key, req.params.id, req.body);
+      const item = await updateResource(key, idParam(req), req.body);
       res.json({ item });
     }),
   );
@@ -92,8 +99,9 @@ for (const key of RESOURCE_KEYS) {
   adminRouter.delete(
     `/${key}/:id`,
     asyncHandler(async (req, res) => {
-      await deleteResource(key, req.params.id);
-      res.json({ deleted: true, id: req.params.id });
+      const id = idParam(req);
+      await deleteResource(key, id);
+      res.json({ deleted: true, id });
     }),
   );
 }
