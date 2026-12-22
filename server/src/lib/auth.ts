@@ -9,6 +9,7 @@ interface SupabaseTokenResponse {
   refresh_token?: string;
   user?: { id?: string; email?: string };
   error_description?: string;
+  error_code?: string;
   msg?: string;
   error?: string;
 }
@@ -54,6 +55,13 @@ async function signInWithPassword(
   const payload = (await response.json().catch(() => null)) as SupabaseTokenResponse | null;
 
   if (!response.ok || !payload?.access_token || !payload.user?.id || !payload.user?.email) {
+    if (payload?.error_code === 'email_not_confirmed') {
+      throw new ApiError(
+        403,
+        'EMAIL_NOT_CONFIRMED',
+        'This email is not confirmed in Supabase Auth yet. Confirm the address (or enable Auto Confirm User) in Authentication → Users, then sign in again.',
+      );
+    }
     if (response.status === 400 || response.status === 401) {
       throw new ApiError(401, 'INVALID_CREDENTIALS', 'Invalid email or password.');
     }
