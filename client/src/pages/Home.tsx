@@ -1,13 +1,9 @@
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
-  BarChart3,
-  BrainCircuit,
   Cpu,
-  Eye,
   GraduationCap,
   Layers,
-  LineChart,
   Mail,
   MessageSquareText,
   Sparkles,
@@ -15,15 +11,11 @@ import {
 } from 'lucide-react';
 import { InitialsAvatar } from '../components/InitialsAvatar';
 import { ProjectCard } from '../components/ProjectCard';
-import { ErrorState, LoadingState, SectionHeading, StatusBanner } from '../components/States';
+import { SectionHeading } from '../components/FormField';
+import { ErrorState, LoadingState, StatusBanner } from '../components/States';
 import { SocialLinks } from '../components/SocialLinks';
 import { usePortfolio } from '../context/PortfolioContext';
-import { FOCUS_AREA_ICONS, FOCUS_AREA_FALLBACKS, mapFocusIcon } from '../lib/focus';
-
-// SectionHeading is re-exported from FormField.tsx; keep imports explicit.
-import { SectionHeading as Heading } from '../components/FormField';
-void SectionHeading;
-void Heading;
+import { FOCUS_AREA_FALLBACKS, mapFocusIcon } from '../lib/focus';
 
 export default function Home() {
   const { data, loading, error, reload } = usePortfolio();
@@ -188,7 +180,6 @@ export default function Home() {
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {interests.map((interest, index) => {
               const Icon: LucideIcon = mapFocusIcon(interest);
-              void FOCUS_AREA_ICONS;
               return (
                 <div
                   key={interest}
