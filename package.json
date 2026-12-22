@@ -1,0 +1,32 @@
+{
+  "name": "sreenidhi-portfolio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Full-stack portfolio management application for SREENIDHI PRADEEP T.",
+  "type": "module",
+  "workspaces": [
+    "client"
+  ],
+  "scripts": {
+    "build": "npm run build -w client",
+    "start": "tsx server/src/index.ts",
+    "dev:server": "tsx watch server/src/index.ts",
+    "dev:client": "npm run dev -w client",
+    "typecheck": "tsc -p server/tsconfig.json --noEmit && tsc -p client/tsconfig.json --noEmit",
+    "check": "npm run typecheck && npm run build"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.14.10",
+    "tsx": "^4.16.2",
+    "typescript": "^5.5.4"
+  }
+}
