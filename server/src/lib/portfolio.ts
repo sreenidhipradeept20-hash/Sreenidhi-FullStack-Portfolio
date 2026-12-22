@@ -8,14 +8,9 @@ import type {
   Project,
   Skill,
 } from '../types';
-import {
-  ApiError,
-  isSchemaMissing,
-  requireServiceClient,
-  translateDbError,
-} from './errors';
+import { ApiError, assertDbConfigured, isSchemaMissing, translateDbError } from './errors';
 import { buildBaselinePayload, SCHEMA_MISSING_NOTICE, STATIC_BASELINE_NOTICE } from './baseline';
-import { getServiceClient, supabaseConfig } from './supabase';
+import { dbQuery, isDbConfigured } from './db';
 import {
   asRecord,
   optionalBoolean,
@@ -37,6 +32,8 @@ const toNumber = (value: unknown, fallback = 0): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 const toLevel = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+const quoteIdent = (name: string): string => `"${name.replace(/"/g, '""')}"`;
 
 export const mapProfile = (row: Row): Profile => ({
   id: String(row.id),
@@ -124,46 +121,34 @@ export const mapMessage = (row: Row): ContactMessage => ({
 // ---------------------------------------------------------------------------
 
 export async function loadPortfolio(): Promise<PortfolioPayload> {
-  if (!supabaseConfig.configured) {
-    return buildBaselinePayload(STATIC_BASELINE_NOTICE);
-  }
-  const client = getServiceClient();
-  if (!client) {
+  if (!isDbConfigured()) {
     return buildBaselinePayload(STATIC_BASELINE_NOTICE);
   }
 
-  const [profileRes, projectsRes, skillsRes, educationRes, certsRes] = await Promise.all([
-    client.from('profiles').select('*').eq('singleton', true).maybeSingle(),
-    client.from('projects').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: true }),
-    client.from('skills').select('*').order('sort_order', { ascending: true }).order('name', { ascending: true }),
-    client.from('education').select('*').order('sort_order', { ascending: true }).order('created_at', { ascending: true }),
-    client
-      .from('certifications')
-      .select('*')
-      .order('sort_order', { ascending: true })
-      .order('created_at', { ascending: true }),
-  ]);
+  try {
+    const [profileRes, projectsRes, skillsRes, educationRes, certsRes] = await Promise.all([
+      dbQuery('select * from public.profiles where singleton = true limit 1'),
+      dbQuery('select * from public.projects order by sort_order asc, created_at asc'),
+      dbQuery('select * from public.skills order by sort_order asc, name asc'),
+      dbQuery('select * from public.education order by sort_order asc, created_at asc'),
+      dbQuery('select * from public.certifications order by sort_order asc, created_at asc'),
+    ]);
 
-  const firstError = [profileRes.error, projectsRes.error, skillsRes.error, educationRes.error, certsRes.error].find(
-    (e) => Boolean(e),
-  );
-
-  if (firstError) {
-    if (isSchemaMissing(firstError)) {
+    return {
+      source: 'database',
+      notice: null,
+      profile: profileRes.rows[0] ? mapProfile(profileRes.rows[0] as Row) : null,
+      projects: (projectsRes.rows as Row[]).map(mapProject),
+      skills: (skillsRes.rows as Row[]).map(mapSkill),
+      education: (educationRes.rows as Row[]).map(mapEducation),
+      certifications: (certsRes.rows as Row[]).map(mapCertification),
+    };
+  } catch (err) {
+    if (isSchemaMissing(err)) {
       return buildBaselinePayload(SCHEMA_MISSING_NOTICE);
     }
-    throw translateDbError(firstError, 'Could not load the portfolio content from the database.');
+    throw translateDbError(err, 'Could not load the portfolio content from the database.');
   }
-
-  return {
-    source: 'database',
-    notice: null,
-    profile: profileRes.data ? mapProfile(profileRes.data as Row) : null,
-    projects: ((projectsRes.data ?? []) as Row[]).map(mapProject),
-    skills: ((skillsRes.data ?? []) as Row[]).map(mapSkill),
-    education: ((educationRes.data ?? []) as Row[]).map(mapEducation),
-    certifications: ((certsRes.data ?? []) as Row[]).map(mapCertification),
-  };
 }
 
 export interface DatabaseStatus {
@@ -173,32 +158,32 @@ export interface DatabaseStatus {
 }
 
 export async function getDatabaseStatus(): Promise<DatabaseStatus> {
-  if (!supabaseConfig.configured) {
+  if (!isDbConfigured()) {
     return {
       configured: false,
       tablesReady: null,
-      details: 'Supabase credentials are not configured yet.',
+      details: 'The database connection (DATABASE_URL) is not configured yet.',
     };
   }
-  const client = getServiceClient();
-  if (!client) {
-    return { configured: false, tablesReady: null, details: 'Supabase client unavailable.' };
-  }
-  const { error } = await client.from('profiles').select('id').limit(1);
-  if (!error) return { configured: true, tablesReady: true, details: null };
-  if (isSchemaMissing(error)) {
+  try {
+    await dbQuery('select 1 from public.profiles limit 1');
+    return { configured: true, tablesReady: true, details: null };
+  } catch (err) {
+    if (isSchemaMissing(err)) {
+      return {
+        configured: true,
+        tablesReady: false,
+        details: 'The database is connected but the portfolio tables are not created yet.',
+      };
+    }
+    const typed = err as { code?: string; message?: string };
+    console.error('[health-db]', typed.code ?? 'unknown', typed.message ?? String(err));
     return {
       configured: true,
-      tablesReady: false,
-      details: 'Supabase is connected but the portfolio tables are missing. Run supabase/schema.sql.',
+      tablesReady: null,
+      details: `Database health check failed (${typed.code ?? 'unknown error'}).`,
     };
   }
-  console.error('[health-db]', error.code ?? 'unknown', error.message);
-  return {
-    configured: true,
-    tablesReady: null,
-    details: `Database health check failed (${error.code ?? 'unknown error'}).`,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -213,60 +198,63 @@ export interface ContactInput {
 }
 
 export async function createContactMessage(input: ContactInput): Promise<{ id: string; createdAt: string }> {
-  const client = requireServiceClient();
-  const { data, error } = await client
-    .from('contact_messages')
-    .insert({
-      name: input.name,
-      email: input.email,
-      subject: input.subject,
-      message: input.message,
-      status: 'new',
-    })
-    .select('id, created_at')
-    .single();
-  if (error) throw translateDbError(error, 'Your message could not be saved right now. Please try again later.');
-  const row = data as Row;
-  return { id: String(row.id), createdAt: String(row.created_at) };
+  assertDbConfigured();
+  try {
+    const result = await dbQuery<{ id: string; created_at: Date | string }>(
+      `insert into public.contact_messages (name, email, subject, message, status)
+       values ($1, $2, $3, $4, 'new')
+       returning id, created_at`,
+      [input.name, input.email, input.subject, input.message],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error('insert returned no row');
+    return { id: String(row.id), createdAt: new Date(row.created_at).toISOString() };
+  } catch (err) {
+    throw translateDbError(err, 'Your message could not be saved right now. Please try again later.');
+  }
 }
 
 export async function listMessages(): Promise<ContactMessage[]> {
-  const client = requireServiceClient();
-  const { data, error } = await client
-    .from('contact_messages')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(500);
-  if (error) throw translateDbError(error, 'Could not load contact messages.');
-  return ((data ?? []) as Row[]).map(mapMessage);
+  assertDbConfigured();
+  try {
+    const result = await dbQuery('select * from public.contact_messages order by created_at desc limit 500');
+    return (result.rows as Row[]).map(mapMessage);
+  } catch (err) {
+    throw translateDbError(err, 'Could not load contact messages.');
+  }
 }
 
 export async function updateMessageStatus(id: string, status: MessageStatus): Promise<ContactMessage> {
-  const client = requireServiceClient();
-  const current = await client.from('contact_messages').select('*').eq('id', id).maybeSingle();
-  if (current.error) throw translateDbError(current.error, 'Could not update the message.');
-  if (!current.data) throw new ApiError(404, 'NOT_FOUND', 'That contact message no longer exists.');
-
-  const existing = current.data as Row;
-  const patch: Record<string, unknown> = { status };
-  if (status === 'read' && !existing.read_at) patch.read_at = new Date().toISOString();
-
-  const updated = await client
-    .from('contact_messages')
-    .update(patch)
-    .eq('id', id)
-    .select('*')
-    .maybeSingle();
-  if (updated.error) throw translateDbError(updated.error, 'Could not update the message.');
-  if (!updated.data) throw new ApiError(404, 'NOT_FOUND', 'That contact message no longer exists.');
-  return mapMessage(updated.data as Row);
+  assertDbConfigured();
+  try {
+    const result = await dbQuery(
+      `update public.contact_messages
+          set status = $2,
+              read_at = case when $2 = 'read' then coalesce(read_at, now()) else read_at end
+        where id = $1
+        returning *`,
+      [id, status],
+    );
+    const row = result.rows[0];
+    if (!row) throw new ApiError(404, 'NOT_FOUND', 'That contact message no longer exists.');
+    return mapMessage(row as Row);
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw translateDbError(err, 'Could not update the message.');
+  }
 }
 
 export async function deleteMessage(id: string): Promise<void> {
-  const client = requireServiceClient();
-  const { data, error } = await client.from('contact_messages').delete().eq('id', id).select('id').maybeSingle();
-  if (error) throw translateDbError(error, 'Could not delete the message.');
-  if (!data) throw new ApiError(404, 'NOT_FOUND', 'That contact message no longer exists.');
+  assertDbConfigured();
+  try {
+    const result = await dbQuery('delete from public.contact_messages where id = $1 returning id', [id]);
+    if (result.rows.length === 0) {
+      throw new ApiError(404, 'NOT_FOUND', 'That contact message no longer exists.');
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw translateDbError(err, 'Could not delete the message.');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -294,30 +282,40 @@ function validateProfileInput(body: unknown): Record<string, unknown> {
 }
 
 export async function updateProfile(body: unknown): Promise<Profile> {
-  const client = requireServiceClient();
+  assertDbConfigured();
   const payload = validateProfileInput(body);
 
-  const current = await client.from('profiles').select('*').eq('singleton', true).maybeSingle();
-  if (current.error) throw translateDbError(current.error, 'Could not load the profile before saving.');
+  try {
+    const existing = await dbQuery<{ id: string }>('select id from public.profiles where singleton = true limit 1');
+    const currentId = existing.rows[0]?.id;
 
-  if (current.data) {
-    const updated = await client
-      .from('profiles')
-      .update(payload)
-      .eq('id', (current.data as Row).id)
-      .select('*')
-      .single();
-    if (updated.error) throw translateDbError(updated.error, 'Could not save the profile.');
-    return mapProfile(updated.data as Row);
+    if (currentId) {
+      const cols = Object.keys(payload);
+      const sets = cols.map((col, index) => `${quoteIdent(col)} = $${index + 1}`).join(', ');
+      const updated = await dbQuery(
+        `update public.profiles set ${sets} where id = $${cols.length + 1} returning *`,
+        [...cols.map((col) => payload[col]), currentId],
+      );
+      const row = updated.rows[0];
+      if (!row) throw new ApiError(404, 'NOT_FOUND', 'The profile could not be found.');
+      return mapProfile(row as Row);
+    }
+
+    const cols = Object.keys(payload);
+    const placeholders = cols.map((_, index) => `$${index + 1}`).join(', ');
+    const inserted = await dbQuery(
+      `insert into public.profiles (${cols.map(quoteIdent).join(', ')}, singleton)
+       values (${placeholders}, true)
+       returning *`,
+      cols.map((col) => payload[col]),
+    );
+    const row = inserted.rows[0];
+    if (!row) throw new Error('insert returned no row');
+    return mapProfile(row as Row);
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw translateDbError(err, 'Could not save the profile.');
   }
-
-  const inserted = await client
-    .from('profiles')
-    .insert({ ...payload, singleton: true })
-    .select('*')
-    .single();
-  if (inserted.error) throw translateDbError(inserted.error, 'Could not create the profile.');
-  return mapProfile(inserted.data as Row);
 }
 
 // ---------------------------------------------------------------------------
@@ -399,39 +397,68 @@ export function isResourceKey(value: string): value is ResourceKey {
 }
 
 export async function listResource(key: ResourceKey): Promise<unknown[]> {
-  const client = requireServiceClient();
-  const { data, error } = await client
-    .from(key)
-    .select('*')
-    .order('sort_order', { ascending: true })
-    .order('created_at', { ascending: true });
-  if (error) throw translateDbError(error, `Could not load ${key}.`);
-  return ((data ?? []) as Row[]).map(resourceDefs[key].map);
+  assertDbConfigured();
+  try {
+    const result = await dbQuery(
+      `select * from public.${quoteIdent(key)} order by sort_order asc, created_at asc`,
+    );
+    return (result.rows as Row[]).map(resourceDefs[key].map);
+  } catch (err) {
+    throw translateDbError(err, `Could not load ${key}.`);
+  }
 }
 
 export async function createResource(key: ResourceKey, body: unknown): Promise<unknown> {
-  const client = requireServiceClient();
+  assertDbConfigured();
   const def = resourceDefs[key];
   const payload = def.validate(body);
-  const { data, error } = await client.from(key).insert(payload).select('*').single();
-  if (error) throw translateDbError(error, `Could not create the ${def.label}.`);
-  return def.map(data as Row);
+  const cols = Object.keys(payload);
+  const placeholders = cols.map((_, index) => `$${index + 1}`).join(', ');
+  try {
+    const result = await dbQuery(
+      `insert into public.${quoteIdent(key)} (${cols.map(quoteIdent).join(', ')})
+       values (${placeholders})
+       returning *`,
+      cols.map((col) => payload[col]),
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error('insert returned no row');
+    return def.map(row as Row);
+  } catch (err) {
+    throw translateDbError(err, `Could not create the ${def.label}.`);
+  }
 }
 
 export async function updateResource(key: ResourceKey, id: string, body: unknown): Promise<unknown> {
-  const client = requireServiceClient();
+  assertDbConfigured();
   const def = resourceDefs[key];
   const payload = def.validate(body);
-  const { data, error } = await client.from(key).update(payload).eq('id', id).select('*').maybeSingle();
-  if (error) throw translateDbError(error, `Could not update the ${def.label}.`);
-  if (!data) throw new ApiError(404, 'NOT_FOUND', `That ${def.label} no longer exists.`);
-  return def.map(data as Row);
+  const cols = Object.keys(payload);
+  const sets = cols.map((col, index) => `${quoteIdent(col)} = $${index + 1}`).join(', ');
+  try {
+    const result = await dbQuery(
+      `update public.${quoteIdent(key)} set ${sets} where id = $${cols.length + 1} returning *`,
+      [...cols.map((col) => payload[col]), id],
+    );
+    const row = result.rows[0];
+    if (!row) throw new ApiError(404, 'NOT_FOUND', `That ${def.label} no longer exists.`);
+    return def.map(row as Row);
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw translateDbError(err, `Could not update the ${def.label}.`);
+  }
 }
 
 export async function deleteResource(key: ResourceKey, id: string): Promise<void> {
-  const client = requireServiceClient();
+  assertDbConfigured();
   const def = resourceDefs[key];
-  const { data, error } = await client.from(key).delete().eq('id', id).select('id').maybeSingle();
-  if (error) throw translateDbError(error, `Could not delete the ${def.label}.`);
-  if (!data) throw new ApiError(404, 'NOT_FOUND', `That ${def.label} no longer exists.`);
+  try {
+    const result = await dbQuery(`delete from public.${quoteIdent(key)} where id = $1 returning id`, [id]);
+    if (result.rows.length === 0) {
+      throw new ApiError(404, 'NOT_FOUND', `That ${def.label} no longer exists.`);
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    throw translateDbError(err, `Could not delete the ${def.label}.`);
+  }
 }

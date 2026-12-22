@@ -1,5 +1,5 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { getServiceClient } from './supabase';
+import { isDbConfigured } from './db';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -14,17 +14,15 @@ export class ApiError extends Error {
 }
 
 export const DB_NOT_CONFIGURED_MESSAGE =
-  'Supabase is not configured on the server. Add SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY in Settings → Environment variables, then redeploy.';
+  'The database is not configured on the server. Connect Supabase in Settings → Supabase (which provides DATABASE_URL), then redeploy.';
 
 export const SCHEMA_NOT_READY_MESSAGE =
-  'The portfolio tables are not created yet. Run supabase/schema.sql in the Supabase SQL editor, then reload this page.';
+  'The portfolio tables are not created yet. The server applies supabase/schema.sql automatically on startup — redeploy or retry in a moment.';
 
-export function requireServiceClient() {
-  const client = getServiceClient();
-  if (!client) {
+export function assertDbConfigured(): void {
+  if (!isDbConfigured()) {
     throw new ApiError(503, 'DB_NOT_CONFIGURED', DB_NOT_CONFIGURED_MESSAGE);
   }
-  return client;
 }
 
 export function isSchemaMissing(error: unknown): boolean {

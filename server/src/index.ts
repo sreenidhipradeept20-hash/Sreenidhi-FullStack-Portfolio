@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { ApiError } from './lib/errors';
+import { ensureSchema } from './lib/db';
 import { authRouter } from './routes/auth';
 import { adminRouter } from './routes/admin';
 import { contactRouter } from './routes/contact';
@@ -82,6 +83,14 @@ if (!Number.isFinite(port) || port <= 0) {
   process.exit(1);
 }
 
-app.listen(port, '0.0.0.0', () => {
-  console.log(`Portfolio server listening on http://0.0.0.0:${port}`);
-});
+async function start(): Promise<void> {
+  const schema = await ensureSchema();
+  if (schema === 'applied') console.log('[startup] database schema created and seeded');
+  else if (schema === 'failed') console.error('[startup] database schema bootstrap failed');
+
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`Portfolio server listening on http://0.0.0.0:${port}`);
+  });
+}
+
+void start();

@@ -310,3 +310,10 @@ select
 where not exists (select 1 from public.education);
 
 -- Certifications are intentionally left empty: add your own in the admin dashboard.
+
+-- Admin allow-list seed: the portfolio owner's email. Sign in with a Supabase
+-- Auth user for this address (Authentication -> Users -> Add user), or change
+-- this row from the Supabase SQL editor.
+insert into public.admin_users (email)
+values ('sreenidhipradeept20@gmail.com')
+on conflict (email) do nothing;

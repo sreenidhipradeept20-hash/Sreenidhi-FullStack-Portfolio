@@ -1,7 +1,8 @@
 import type { Request } from 'express';
 import type { AdminUser } from '../types';
 import { ApiError } from './errors';
-import { getServiceClient, supabaseConfig } from './supabase';
+import { dbQuery, isDbConfigured } from './db';
+import { supabaseConfig } from './supabase';
 
 interface SupabaseTokenResponse {
   access_token?: string;
@@ -98,20 +99,20 @@ export async function isAdminEmail(email: string): Promise<boolean> {
     .filter(Boolean);
   if (fromEnv.includes(normalized)) return true;
 
-  const client = getServiceClient();
-  if (!client) return false;
-  const { data, error } = await client
-    .from('admin_users')
-    .select('email')
-    .ilike('email', normalized)
-    .maybeSingle();
-  if (error) {
-    if (error.code !== '42P01' && error.code !== 'PGRST205') {
-      console.error('[auth] admin lookup failed', error.code ?? 'unknown', error.message);
+  if (!isDbConfigured()) return false;
+  try {
+    const result = await dbQuery<{ ok: number }>(
+      'select 1 as ok from public.admin_users where lower(email) = $1 limit 1',
+      [normalized],
+    );
+    return result.rows.length > 0;
+  } catch (err) {
+    const typed = err as { code?: string; message?: string };
+    if (typed.code !== '42P01' && typed.code !== '3F000') {
+      console.error('[auth] admin lookup failed', typed.code ?? 'unknown', typed.message ?? String(err));
     }
     return false;
   }
-  return Boolean(data);
 }
 
 /** Signs in and requires the account to be on the admin allow-list. */
